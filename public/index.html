@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Markdown Editor</title>
+<link rel="stylesheet" href="https://uicdn.toast.com/editor/latest/toastui-editor.min.css">
+<link rel="stylesheet" href="https://uicdn.toast.com/editor-plugin-table-merged-cell/latest/toastui-editor-plugin-table-merged-cell.min.css">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; display: flex; height: 100vh; background: #f5f5f5; }
+  #sidebar { width: 220px; background: #1e1e2e; color: #cdd6f4; padding: 12px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
+  #sidebar h3 { font-size: 13px; text-transform: uppercase; color: #6c7086; margin-bottom: 4px; }
+  #sidebar button { background: #313244; color: #cdd6f4; border: none; padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; text-align: left; }
+  #sidebar button:hover { background: #45475a; }
+  #sidebar button.active { background: #89b4fa; color: #1e1e2e; }
+  .file-item { display: flex; justify-content: space-between; align-items: center; }
+  .file-item .del { background: none; color: #f38ba8; font-size: 16px; padding: 0 4px; min-width: auto; }
+  #main { flex: 1; display: flex; flex-direction: column; }
+  #toolbar { padding: 8px 16px; background: #fff; border-bottom: 1px solid #ddd; display: flex; align-items: center; gap: 10px; }
+  #toolbar .filename { font-weight: 600; font-size: 15px; }
+  #toolbar button { background: #89b4fa; color: #1e1e2e; border: none; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  #editor-wrap { flex: 1; overflow: hidden; }
+  #no-file { flex: 1; display: flex; align-items: center; justify-content: center; color: #888; font-size: 18px; }
+</style>
+</head>
+<body>
+
+<div id="sidebar">
+  <h3>Files</h3>
+  <button onclick="newFile()">+ New File</button>
+  <div id="file-list"></div>
+  <div style="margin-top:auto; padding-top:12px; border-top:1px solid #313244;">
+    <h3>Output Path</h3>
+    <input id="output-path" type="text" placeholder="/path/to/project/docs" style="width:100%;padding:6px;border-radius:4px;border:none;font-size:12px;background:#313244;color:#cdd6f4;margin-top:4px;">
+    <button onclick="saveConfig()" style="width:100%;margin-top:6px;font-size:12px;">💾 Set Path</button>
+  </div>
+</div>
+
+<div id="main">
+  <div id="no-file">Select or create a file to start editing</div>
+  <div id="toolbar" style="display:none">
+    <span class="filename" id="current-name"></span>
+    <button onclick="save()">💾 Save</button>
+    <button onclick="copyPreview()">📋 Copy All Content</button>
+    <button onclick="copyFilePath()">📁 Copy File Path</button>
+  </div>
+  <div id="editor-wrap" style="display:none"></div>
+</div>
+
+<script src="https://uicdn.toast.com/editor/latest/toastui-editor-all.min.js"></script>
+<script>
+let editor, currentFile = null;
+
+function initEditor() {
+  editor = new toastui.Editor({
+    el: document.getElementById('editor-wrap'),
+    height: '100%',
+    initialEditType: 'wysiwyg',
+    previewStyle: 'vertical',
+    usageStatistics: false,
+    toolbarItems: [
+      ['heading', 'bold', 'italic', 'strike'],
+      ['ul', 'ol', 'task'],
+      ['table', 'image', 'link'],
+      ['code', 'codeblock'],
+      ['scrollSync']
+    ],
+    hooks: {
+      addImageBlobHook: async (blob, cb) => {
+        if (!currentFile) { cb(''); return; }
+        const desc = blob.name || 'image';
+        try {
+          const fd = new FormData();
+          fd.append('image', blob, blob.name || 'paste.png');
+          const r = await fetch(`/api/upload/${currentFile}`, { method: 'POST', body: fd });
+          const d = await r.json();
+          cb(d.url, desc);
+        } catch(e) { console.error('Upload failed', e); cb(''); }
+      }
+    }
+  });
+}
+
+async function loadFiles() {
+  const files = await (await fetch('/api/files')).json();
+  const list = document.getElementById('file-list');
+  list.innerHTML = '';
+  files.forEach(f => {
+    const div = document.createElement('div');
+    div.className = 'file-item';
+    div.innerHTML = `<button class="${f === currentFile ? 'active' : ''}" onclick="openFile('${f}')" style="flex:1">${f}</button><button class="del" onclick="delFile('${f}')">×</button>`;
+    list.appendChild(div);
+  });
+}
+
+async function openFile(name) {
+  currentFile = name;
+  document.getElementById('no-file').style.display = 'none';
+  document.getElementById('toolbar').style.display = 'flex';
+  document.getElementById('editor-wrap').style.display = 'block';
+  document.getElementById('current-name').textContent = name + '.md';
+  if (!editor) initEditor();
+  const data = await (await fetch(`/api/files/${name}`)).json();
+  editor.setMarkdown(data.content || '');
+  loadFiles();
+}
+
+async function uploadBase64(dataUrl) {
+  const [header, b64] = dataUrl.split(',');
+  const mime = header.match(/:(.*?);/)[1];
+  const ext = mime.split('/')[1] || 'png';
+  const bin = atob(b64);
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  const blob = new Blob([arr], { type: mime });
+  const fd = new FormData();
+  fd.append('image', blob, `paste.${ext}`);
+  const r = await fetch(`/api/upload/${currentFile}`, { method: 'POST', body: fd });
+  return (await r.json()).url;
+}
+
+function copyPreview() {
+  if (!editor) return;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = editor.getHTML();
+  tmp.style.position = 'fixed';
+  tmp.style.left = '-9999px';
+  document.body.appendChild(tmp);
+  const range = document.createRange();
+  range.selectNodeContents(tmp);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  document.execCommand('copy');
+  sel.removeAllRanges();
+  document.body.removeChild(tmp);
+  alert('Copied!');
+}
+
+async function copyFilePath() {
+  if (!currentFile) return;
+  const cfg = await (await fetch('/api/config')).json();
+  const fp = cfg.outputPath
+    ? cfg.outputPath + '/' + currentFile + '.md'
+    : 'docs/' + currentFile + '.md';
+  await navigator.clipboard.writeText(fp);
+  alert('Copied: ' + fp);
+}
+
+async function save() {
+  if (!currentFile || !editor) return;
+  let md = editor.getMarkdown();
+  // Replace any remaining base64 images with uploaded file references
+  const b64re = /!\[([^\]]*)\]\((data:image\/[^)]+)\)/g;
+  let match;
+  while ((match = b64re.exec(md)) !== null) {
+    const url = await uploadBase64(match[2]);
+    md = md.replace(match[0], `![${match[1]}](${url})`);
+    b64re.lastIndex = 0; // reset after replacement
+  }
+  await fetch(`/api/files/${currentFile}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content: md })
+  });
+  // Reload so editor reflects the cleaned markdown
+  editor.setMarkdown(md);
+  alert('Saved!');
+}
+
+async function newFile() {
+  const name = prompt('File name (no extension):');
+  if (!name) return;
+  await fetch(`/api/files/${name}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content: `# ${name}\n\n` })
+  });
+  await loadFiles();
+  openFile(name);
+}
+
+async function delFile(name) {
+  if (!confirm(`Delete ${name}?`)) return;
+  await fetch(`/api/files/${name}`, { method: 'DELETE' });
+  if (currentFile === name) {
+    currentFile = null;
+    document.getElementById('no-file').style.display = 'flex';
+    document.getElementById('toolbar').style.display = 'none';
+    document.getElementById('editor-wrap').style.display = 'none';
+  }
+  loadFiles();
+}
+
+// Ctrl+S / Cmd+S to save
+document.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); save(); }
+});
+
+// Config
+async function loadCfg() {
+  const cfg = await (await fetch('/api/config')).json();
+  document.getElementById('output-path').value = cfg.outputPath || '';
+}
+async function saveConfig() {
+  const outputPath = document.getElementById('output-path').value.trim();
+  await fetch('/api/config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ outputPath })
+  });
+  alert(outputPath ? 'Output path set! Files will sync on save.' : 'Output path cleared.');
+}
+
+loadCfg();
+loadFiles();
+</script>
+</body>
+</html>

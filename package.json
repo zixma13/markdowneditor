@@ -1,0 +1,14 @@
+{
+  "name": "markdowneditor",
+  "version": "1.0.0",
+  "description": "Local WYSIWYG markdown editor with image paste support, designed for AI coding assistants like Kiro",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": ["markdown", "editor", "wysiwyg", "kiro"],
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.21.0",
+    "multer": "^1.4.5-lts.1"
+  }
+}
